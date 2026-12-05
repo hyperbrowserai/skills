@@ -1,0 +1,27 @@
+{
+  "name": "hyperbrowser-skills",
+  "owner": {
+    "name": "Hyperbrowser",
+    "email": "support@hyperbrowser.ai"
+  },
+  "metadata": {
+    "description": "Official Agent Skills for Hyperbrowser (Web API, Browsers, Sandboxes, CLI, MCP, and SDK Development)",
+    "version": "1.0.0"
+  },
+  "plugins": [
+    {
+      "name": "hyperbrowser",
+      "description": "Official Hyperbrowser skills for Web API, Cloud Browsers, Sandboxes, hx CLI, Hosted MCP, and SDK Development",
+      "source": "./",
+      "strict": false,
+      "skills": [
+        "./skills/hyperbrowser-web-api",
+        "./skills/hyperbrowser-browsers",
+        "./skills/hyperbrowser-sandboxes",
+        "./skills/hyperbrowser-cli",
+        "./skills/hyperbrowser-mcp",
+        "./skills/hyperbrowser-developer"
+      ]
+    }
+  ]
+}
