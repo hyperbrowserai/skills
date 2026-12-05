@@ -16,9 +16,9 @@ Use this skill when creating or operating isolated Linux and macOS cloud sandbox
 
 ## 1. Hosted MCP (`sandbox` Toolset)
 
-Available at `https://mcp.hyperbrowser.ai/mcp/sandbox` or `https://mcp.hyperbrowser.ai/mcp/browser,sandbox`:
+Available at `https://mcp.hyperbrowser.ai/mcp/sandbox`, `https://mcp.hyperbrowser.ai/mcp/browser,sandbox`, or `https://mcp.hyperbrowser.ai/mcp`:
 
-- `create_sandbox`: Start a Linux sandbox from an `imageName` (default: `default`) or `snapshotName`. Supports `region`, `cpu`, `memoryMiB`, `diskMiB`, and `timeoutMinutes`.
+- `create_sandbox`: Start a Linux sandbox from an `imageName` (default: `default`) or `snapshotName`. Supports `region`, `cpu` (1–32), `memoryMiB`, `diskMiB`, and `timeoutMinutes` (1–1440).
 - `sandbox_exec`: Run a shell command (waits up to 40s, or set `background: true` for long-running jobs). Refuses sandboxes that hold secrets.
 - `sandbox_process`: Wait for (up to 30s per call) or kill a background process.
 - `stop_sandbox`: Stop the sandbox when done.
@@ -45,9 +45,10 @@ SANDBOX_ID=$(hx --json vm create my_snapshot --snapshot | jq -r '.data.id')
 MAC_ID=$(hx --json vm create --macos --region us --cpu 8 --memory 8g --timeout-minutes 60 | jq -r '.data.id')
 MAC_ID=$(hx --json vm create --disk-id <disk-id> --region us --cpu 8 --memory 8g | jq -r '.data.id')
 
-# Inspect, list, and stop
-hx vm list
+# Inspect, list, logs, and stop
+hx vm list --status active
 hx vm get "$SANDBOX_ID"
+hx vm logs "$SANDBOX_ID"
 hx vm stop "$SANDBOX_ID"
 ```
 
@@ -57,6 +58,10 @@ hx vm stop "$SANDBOX_ID"
 # One-shot command execution
 hx vm exec "$SANDBOX_ID" 'node -v'
 hx vm exec --cwd /workspace --env NODE_ENV=test --timeout-ms 30000 "$SANDBOX_ID" 'npm test'
+
+# Inject secrets or a vault into a command (Linux)
+hx vm exec "$SANDBOX_ID" --vault app-env -- node app.js
+hx vm exec "$SANDBOX_ID" --secret API_KEY=provider-key -- node app.js
 
 # Long-running background processes
 hx vm process start "$SANDBOX_ID" 'python3 -m http.server 3000 --bind 0.0.0.0'
@@ -78,7 +83,7 @@ hx vm connect "$SANDBOX_ID"
 
 ```bash
 # Inspect, read, write, upload, and download
-hx file ls "$SANDBOX_ID" /workspace --long
+hx file ls "$SANDBOX_ID" /workspace --depth 2 --long
 hx file cat "$SANDBOX_ID" /workspace/README.md
 hx file write "$SANDBOX_ID" /workspace/hello.txt --data 'hello world'
 hx file upload "$SANDBOX_ID" ./local.tar.gz /tmp/local.tar.gz --overwrite
@@ -94,6 +99,7 @@ hx file watch "$SANDBOX_ID" /tmp/watch --recursive
 # Resume an existing watch from a cursor:
 # IMPORTANT: omit [path] and --recursive when passing --from-cursor,
 # and pass the full <watch-id>:<sequence> cursor (watch ID starts with watch_).
+# Watches are retained for 10 minutes after disconnect (up to 2000 recent events).
 hx file watch "$SANDBOX_ID" --from-cursor watch_8cbb412fc0727d1a:42
 ```
 
@@ -101,7 +107,9 @@ Other `hx file` subcommands: `exists`, `stat`, `write-batch`, `presign-upload`, 
 
 ## 5. Ports & Outbound Network Policies
 
-Servers inside a sandbox must bind to **`0.0.0.0`** (not `127.0.0.1`) to be reachable through an exposed port.
+- Servers inside a sandbox **must bind to `0.0.0.0`** (not `127.0.0.1` / `localhost`) to be reachable through an exposed port.
+- Port **`4001`** is reserved for the sandbox runtime.
+- `allowOut` takes precedence over `denyOut`. Domain entries in `--allow-out` require a default-deny boundary (`--allow-internet=false` or `--deny-out 0.0.0.0/0`).
 
 ```bash
 # Expose or unexpose ports on a running sandbox
@@ -117,33 +125,40 @@ hx vm network clear "$SANDBOX_ID"
 
 ## 6. Volumes, Images, Snapshots & Persistent Mac Disks
 
-Note JSON envelope differences: `hx --json vm volumes create`, `hx --json vm image build`, and `hx --json vm disks create` return unwrapped top-level `.id` (whereas `hx --json vm create` returns `.data.id`).
+JSON envelope note: `hx --json vm volumes create`, `hx --json vm image build`, and `hx --json vm disks create` return unwrapped top-level `.id` (whereas `hx --json vm create` returns `.data.id`).
 
 ```bash
 # Persistent Linux volumes
 VOL_ID=$(hx --json vm volumes create my-workspace | jq -r '.id')
 hx vm volumes ls
 hx vm create node --mount "$VOL_ID":/mnt/workspace
+hx vm create node --mount "$VOL_ID":/mnt/cache:ro
 
 # Remote Dockerfile image builds (no local Docker required)
 hx vm image build --remote ./my-app app-prod --dockerfile Dockerfile
+hx vm image status <build-id>
+hx vm image wait <build-id> --wait-timeout 35m
 hx vm image list --source team
 
 # Memory snapshots (Linux)
 hx vm snapshot create "$SANDBOX_ID" my_snapshot
-hx vm snapshot list --status created
+hx vm snapshot list --image-name node --status created
 
 # Persistent Mac disks (Beta)
 hx vm disks list --defaults --region us
-hx vm disks create --source <default-or-snapshot-id> --name workspace --region us
-hx vm disks snapshot <disk-id> --name before-install
+DISK_ID=$(hx --json vm disks create --source <default-or-snapshot-id> --name workspace --region us | jq -r '.id')
+hx vm create --disk-id "$DISK_ID" --region us --cpu 8 --memory 8g --timeout-minutes 60
+hx vm stop "$MAC_ID"
+hx vm disks get "$DISK_ID"  # Wait for status=ready and attachedSessionId=null before reuse or snapshot
+hx vm disks snapshot "$DISK_ID" --name before-install
+hx vm disks delete "$DISK_ID"
 ```
 
 ## 7. Mandatory Operational Rules
 
 - **Always stop sandboxes when finished:** Running sandboxes accrue idle billing while active. Always run `hx vm stop <sandbox-id>` (or `stop_sandbox`) on completion or failure.
 - **Bind exposed services to `0.0.0.0`:** Services listening only on `localhost` / `127.0.0.1` will fail health checks through `hx vm expose`.
-- **macOS & persistent disks:** Use `hx vm` / `hx vm disks` or the REST API (`/api/sandbox`, `/api/disks`).
+- **macOS constraints:** Use `hx vm` / `hx vm disks` or the REST API (`/api/sandbox`, `/api/disks`). Requires `--macos` (or `--disk-id`), `region: us`, and at least 2 vCPUs and 4 GiB RAM (whole GiB increments); startup can take several minutes. Share the desktop by exposing port **`6080`** (`--port 6080 --auth`). Outbound network rules on macOS accept IPv4/CIDR only (no domain rules). Wait for `status=ready` and `attachedSessionId=null` after stopping before reusing or snapshotting a disk.
 
 ## Reference Docs
 
@@ -151,4 +166,5 @@ hx vm disks snapshot <disk-id> --name before-install
 - `https://www.hyperbrowser.ai/docs/cli/sandboxes.md`
 - `https://www.hyperbrowser.ai/docs/sandboxes/filesystem/watch.md`
 - `https://www.hyperbrowser.ai/docs/sandboxes/networking.md`
+- `https://www.hyperbrowser.ai/docs/sandboxes/runtime.md`
 - `https://www.hyperbrowser.ai/docs/sandboxes/macos.md`

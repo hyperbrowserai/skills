@@ -1,17 +1,17 @@
 ---
 name: hyperbrowser-web-api
-description: Fetch, search, crawl, and extract structured JSON from public web pages using Hyperbrowser Web API (hx web CLI, Hosted MCP web toolset, @hyperbrowser/sdk, hyperbrowser Python SDK, or REST /api/web/*). Use when reading public pages, searching the web, crawling documentation or sites, or extracting structured data without needing an interactive browser session.
+description: Fetch, batch-fetch, crawl, search, and extract structured JSON from public web pages using Hyperbrowser Web API via the hx web CLI, Hosted MCP web toolset, @hyperbrowser/sdk, hyperbrowser Python SDK, or REST (/api/web/*). Use when reading public pages, searching the web, crawling sites, or extracting structured data without an interactive browser session.
 license: MIT
 metadata:
   author: hyperbrowserai
   version: "1.0.0"
 ---
 
-# Hyperbrowser Web API Operator
+# Hyperbrowser Web API
 
 Use this skill for stateless public web reading, web search, site crawling, and structured JSON extraction.
 
-- Prefer **Web API** (`/api/web/fetch`, `/api/web/batch-fetch`, `/api/web/crawl`, `/api/web/search`) over launching full interactive browser sessions or legacy endpoints whenever the task only needs page content, links, screenshots, branding, search results, or JSON extraction.
+- Prefer **Web API** (`/api/web/fetch`, `/api/web/batch-fetch`, `/api/web/crawl`, `/api/web/search`) over launching full interactive browser sessions or legacy scraping endpoints whenever the task only needs page content, links, screenshots, branding, search results, or JSON extraction.
 - For interactive or authenticated browser control, use `hyperbrowser-browsers`.
 - For building production application code, also consult `hyperbrowser-developer`.
 
@@ -20,10 +20,10 @@ Use this skill for stateless public web reading, web search, site crawling, and 
 When connected to `https://mcp.hyperbrowser.ai/mcp/web` (recommended default):
 
 - `search_web`: Search the web by `query`.
-- `web_fetch`: Fetch a URL (`outputFormat`: `"markdown" | "html" | "screenshot"`, optional stealth/proxy/CAPTCHA flags).
-- `crawl_website`: Crawl linked pages (`url`, `maxPages` 1–50, `maxDepth` 1–5, `sameDomainOnly`, optional regex `urlPattern`).
+- `web_fetch`: Fetch a single URL (`outputFormat`: `"markdown" | "html" | "screenshot"`, optional `useStealth`, `useUltraStealth`, `useProxy`, `solveCaptchas`, `useVerified`).
+- `crawl_website`: Crawl linked pages (`url`, `maxPages` 1–50, `maxDepth` 1–5, `sameDomainOnly`, optional regex `urlPattern`, `outputFormat`).
 - `extract_json_from_webpage`: Extract structured JSON from one or more `urls` using a `prompt` and optional JSON `schema`.
-- `run_browser_task`: Delegate a multi-step web task in natural language when stateless fetch is not enough.
+- `run_browser_task`: Delegate a multi-step autonomous web task when stateless fetch is insufficient.
 
 ## 2. `hx web` CLI
 
@@ -31,7 +31,7 @@ Fetch, crawl, and search run synchronously by default. Pass `--async` on `fetch`
 
 ### Fetch (`hx web fetch`)
 
-`--format` accepts `markdown`, `html`, `links`, `screenshot`, and `branding`. Structured JSON extraction requires a prompt or schema object, so pass it with `--json-body` (do not pass `--format json`).
+`--format` accepts `markdown`, `html`, `links`, `screenshot`, and `branding`. Structured JSON extraction requires a `prompt` and/or `schema` object, so pass it via `--json-body` rather than `--format json`.
 
 ```bash
 # Synchronous markdown fetch
@@ -41,10 +41,29 @@ hx web fetch https://news.ycombinator.com --format markdown
 hx web fetch https://example.com --format markdown --format links --output ./out.md
 hx web fetch https://example.com --format screenshot --save-screenshot ./page.png
 
-# Structured JSON extraction or advanced options via --json-body
-hx web fetch --json-body '{"url":"https://example.com","outputs":{"formats":["markdown","branding"]}}'
+# Structured JSON extraction via --json-body (do not pass --format json)
+hx web fetch --json-body '{
+  "url": "https://example.com",
+  "outputs": {
+    "formats": [
+      {
+        "type": "json",
+        "prompt": "Extract the main heading and a brief summary",
+        "schema": {
+          "type": "object",
+          "properties": {
+            "heading": { "type": "string" },
+            "summary": { "type": "string" }
+          },
+          "required": ["heading", "summary"],
+          "additionalProperties": false
+        }
+      }
+    ]
+  }
+}'
 
-# Async job workflow (subcommand-specific flags)
+# Async job workflow
 hx web fetch https://example.com --async
 hx web fetch status <job-id>
 hx web fetch wait <job-id> --poll-interval 2s --timeout 2m
@@ -61,7 +80,7 @@ Subcommand flag scoping:
 
 ### Crawl (`hx web crawl`)
 
-`--include-patterns` and `--exclude-patterns` accept **regular expressions** (for example `'/docs/.*'`), not shell globs. Crawl pagination (`--page`) is **1-indexed** (`page >= 1`).
+`--include-patterns` and `--exclude-patterns` accept **regular expressions** (for example `'/docs/.*'`), not shell globs (`'/docs/*'`). Crawl pagination (`--page`) is **1-indexed** (`page >= 1`).
 
 ```bash
 # Synchronous crawl with regex include/exclude patterns
@@ -90,10 +109,10 @@ hx web search 'hyperbrowser browser automation'
 # Escape queries matching subcommand names (e.g. "status", "list") with `--`
 hx web search -- status
 
-# Location/site filters via --json-body
-hx web search --json-body '{"query":"machine learning","location":{"country":"US"},"filters":{"site":"arxiv.org"}}'
+# Location and search filters via --json-body
+hx web search --json-body '{"query":"machine learning","location":{"country":"US"},"filters":{"site":"arxiv.org","filetype":"pdf"}}'
 
-# Unified history across web jobs
+# Unified history across web jobs (fetch, web_crawl, scrape, extract, web_search)
 hx web jobs --kind fetch,web_crawl --status completed --limit 20
 ```
 
@@ -107,14 +126,17 @@ import { Hyperbrowser } from "@hyperbrowser/sdk";
 const client = new Hyperbrowser({ apiKey: process.env.HYPERBROWSER_API_KEY });
 const res = await client.web.fetch({
   url: "https://news.ycombinator.com",
-  outputs: { formats: ["markdown"] },
+  outputs: { formats: ["markdown", "links"] },
+  stealth: "auto",
+  navigation: { waitUntil: "domcontentloaded", waitFor: 1000 },
 });
+// Always check res.data?.statusCode (e.g. 200 vs 403/404)
 console.log(res.data?.markdown?.slice(0, 200));
 ```
 
 **Python (`hyperbrowser` 1.0+):**
 
-Always pass `outputs` as a mapping (`{"formats": [...]}`), never as a bare list. Access extracted JSON via `.json_` (trailing underscore).
+Always pass `outputs` as a mapping (`{"formats": [...]}`), never a bare list. Access extracted JSON via `res.data.json_` (trailing underscore).
 
 ```python
 import os
@@ -131,12 +153,22 @@ print((res.data.markdown or "")[:200] if res.data else "")
 **REST (`https://api.hyperbrowser.ai`):**
 
 - Auth header: `x-api-key: $HYPERBROWSER_API_KEY`
-- Endpoints: `POST /api/web/fetch`, `POST /api/web/batch-fetch`, `POST /api/web/crawl`, `GET /api/web/crawl/{id}?page=1&batchSize=20`, `POST /api/web/search`.
+- Endpoints: `POST /api/web/fetch` (or async `POST /api/web/fetch/job`), `POST /api/web/batch-fetch`, `POST /api/web/crawl`, `GET /api/web/crawl/{id}?page=1&batchSize=20`, `POST /api/web/search`.
+- Multi-URL AI extraction lives on `POST /api/extract` (`client.extract.startAndWait` / `client.extract.start_and_wait`), not under `client.web`.
+
+## 4. Operational Guardrails
+
+- **Check HTTP status codes:** `status: "completed"` means the page loaded and outputs were collected—even for `403`, `404`, `5xx`, or challenge pages. Inspect `data.statusCode` and `data.finalUrl` before trusting extracted content.
+- **No duplicate output types:** `outputs.formats` cannot repeat the same format type (for example, two screenshot entries).
+- **Screenshot cropping:** `fullPage` and `cropToContent` are mutually exclusive; crop bounds must be between `100` and `8000` pixels.
+- **Interactive pre-capture steps:** Use `actions.steps` (`click`, `type`, `scroll`, `wait`, `js`; max 25 steps) on `POST /api/web/fetch` to dismiss modals or scroll feeds before capture, without managing a standalone browser session.
+- **Batch many URLs:** Use `client.web.batchFetch.startAndWait` (`batch_fetch.start_and_wait` in Python, `POST /api/web/batch-fetch`) instead of looping single fetches.
 
 ## Reference Docs
 
 - `https://www.hyperbrowser.ai/docs/web/overview.md`
 - `https://www.hyperbrowser.ai/docs/web/fetch.md`
 - `https://www.hyperbrowser.ai/docs/web/crawl.md`
+- `https://www.hyperbrowser.ai/docs/web/search.md`
 - `https://www.hyperbrowser.ai/docs/cli/web.md`
 - `https://www.hyperbrowser.ai/docs/mcp/tools.md`
