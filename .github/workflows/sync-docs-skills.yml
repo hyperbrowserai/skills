@@ -14,27 +14,41 @@ concurrency:
 jobs:
   sync:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - name: Checkout hyperbrowserai/skills
         uses: actions/checkout@v4
         with:
           path: skills-repo
 
-      - name: Validate DOCS_SYNC_TOKEN
+      - name: Validate GitHub App configuration
         env:
-          DOCS_SYNC_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+          APP_CLIENT_ID: ${{ vars.AUTOMATION_APP_CLIENT_ID }}
+          APP_PRIVATE_KEY: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
         run: |
-          if [ -z "$DOCS_SYNC_TOKEN" ]; then
-            echo "::error::DOCS_SYNC_TOKEN secret is not configured. Add a fine-grained PAT or GitHub App token with contents:write and pull-requests:write on hyperbrowserai/docs."
+          if [ -z "$APP_CLIENT_ID" ] || [ -z "$APP_PRIVATE_KEY" ]; then
+            echo "::error::Set the AUTOMATION_APP_CLIENT_ID repository variable and AUTOMATION_APP_PRIVATE_KEY repository secret for an App installed on hyperbrowserai/docs with contents:write and pull-requests:write. See the README's Docs sync section."
             exit 1
           fi
+
+      - name: Create docs sync token
+        id: docs-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          client-id: ${{ vars.AUTOMATION_APP_CLIENT_ID }}
+          private-key: ${{ secrets.AUTOMATION_APP_PRIVATE_KEY }}
+          owner: hyperbrowserai
+          repositories: docs
+          permission-contents: write
+          permission-pull-requests: write
 
       - name: Checkout hyperbrowserai/docs
         uses: actions/checkout@v4
         with:
           repository: hyperbrowserai/docs
           ref: main
-          token: ${{ secrets.DOCS_SYNC_TOKEN }}
+          token: ${{ steps.docs-token.outputs.token }}
           path: docs-repo
 
       - name: Mirror skills into docs/.mintlify/skills
@@ -76,7 +90,7 @@ jobs:
         if: steps.diff.outputs.changed == 'true'
         working-directory: docs-repo
         env:
-          GH_TOKEN: ${{ secrets.DOCS_SYNC_TOKEN }}
+          GH_TOKEN: ${{ steps.docs-token.outputs.token }}
           SOURCE_SHA: ${{ github.sha }}
           SOURCE_REPO: ${{ github.repository }}
         run: |

@@ -62,6 +62,27 @@ brew install hyperbrowserai/tap/hx
 - Docs Search MCP: `https://www.hyperbrowser.ai/docs/mcp`
 - Hosted MCP (recommended `web` toolset): `https://mcp.hyperbrowser.ai/mcp/web`
 
+## Docs sync
+
+Changes to `skills/**` on `main` run `.github/workflows/sync-docs-skills.yml`, which
+opens or updates a PR in `hyperbrowserai/docs` for `.mintlify/skills/`. The workflow
+can also be run manually.
+
+Authentication uses a GitHub App installed on `hyperbrowserai/docs` with
+**Contents: Read and write** and **Pull requests: Read and write**. Configure these
+repository settings in `hyperbrowserai/skills`:
+
+- Actions variable `AUTOMATION_APP_CLIENT_ID`: the App's **Client ID**.
+- Actions secret `AUTOMATION_APP_PRIVATE_KEY`: the complete downloaded PEM private key.
+
+Each run creates a token limited to `docs` and those permissions. The token expires
+after one hour and is revoked when the job finishes. No `DOCS_SYNC_TOKEN` PAT is
+needed. Keep the App's private key in Actions secrets, not in this repository.
+
+The same private App can serve the Homebrew publisher in `hyperbrowserai/browserctrl`.
+See the [GitHub App setup guide](https://github.com/hyperbrowserai/browserctrl/blob/master/.github/GITHUB_APP_SETUP.md)
+for registration, installation, and verification steps.
+
 ## License
 
 MIT
